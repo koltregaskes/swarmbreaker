@@ -73,6 +73,28 @@ class ModeRecordTests(unittest.TestCase):
         self.assertEqual(reloaded.mode_record("time_attack")["best_score"], 6933)
         self.assertEqual(reloaded.mode_record("classic")["best_score"], 0)
 
+    def test_failed_profile_write_never_files_score_under_classic(self):
+        real_replace = os.replace
+        for failures, kept in ((1, 6933), (99, 0)):
+            with self.subTest(failures=failures):
+                for name in (main.PROFILE_PATH, main.HIGH_SCORE_PATH):
+                    Path(name).unlink(missing_ok=True)
+                left = [failures]
+
+                def refuse(source, target):
+                    if target == main.PROFILE_PATH and left[0]:
+                        left[0] -= 1
+                        raise OSError("disk refused")
+                    real_replace(source, target)
+
+                with mock.patch.object(main.os, "replace", refuse):
+                    game = self.finished_run("time_attack", 6933)
+                    game.shutdown()
+                reloaded = main.Game()
+                self.assertEqual(reloaded.mode_record("classic")["best_score"], 0)
+                self.assertEqual(reloaded.mode_record("time_attack")["best_score"], kept)
+                self.assertFalse(list(Path(main.DATA_DIR).glob("*.tmp")))
+
     def test_old_high_score_only_save_still_seeds_classic(self):
         Path(main.HIGH_SCORE_PATH).write_text('{"high_score": 500}', encoding="utf-8")
         self.assertEqual(main.Game().mode_record("classic")["best_score"], 500)

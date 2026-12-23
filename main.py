@@ -496,6 +496,8 @@ def write_json_atomic(path, payload, indent=None):
             json.dump(payload, file, indent=indent)
         os.replace(temp_path, path)
     except OSError:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
         return False
     return True
 
@@ -1236,6 +1238,7 @@ class Game:
         self.current_mode_id = "classic"
         self.mode_best_score = 0
         self.profile = self.load_profile()
+        self.profile_unsaved = False
         self.sync_profile_high_score()
         self.run_unlocks = []
         self.run_record_highlights = []
@@ -1634,8 +1637,19 @@ class Game:
 
     def save_profile(self):
         if IS_WEB:
-            return web_storage_set("profile", json.dumps(self.profile))
-        return ensure_data_dir() and write_json_atomic(PROFILE_PATH, self.profile, indent=2)
+            saved = web_storage_set("profile", json.dumps(self.profile))
+        else:
+            saved = ensure_data_dir() and write_json_atomic(PROFILE_PATH, self.profile, indent=2)
+        if saved:
+            self.profile_unsaved = False
+        return saved
+
+    def save_scores(self):
+        # A high score saved without its run record reads as an old Classic save
+        # on the next launch, so hold it back until the profile is on disk.
+        if self.profile_unsaved and not self.save_profile():
+            return
+        self.save_high_score()
 
     def sync_profile_high_score(self):
         career_high = max(self.high_score, int(self.profile.get("career_high_score", 0)))
@@ -2440,6 +2454,7 @@ class Game:
         self.profile["recent_runs"] = self.profile["recent_runs"][:RECENT_RUN_LIMIT]
         self.profile["career_high_score"] = max(int(self.profile["career_high_score"]), self.score)
         self.evaluate_unlocks(announce=True)
+        self.profile_unsaved = True
         self.save_profile()
 
     def enter_game_over(self, reason="destroyed"):
@@ -2451,7 +2466,7 @@ class Game:
         self.high_score = max(self.high_score, self.score)
         self.rank_label = self.run_rank()
         self.finalize_run_record()
-        self.save_high_score()
+        self.save_scores()
 
     def enter_victory(self):
         if self.game_phase in ("game_over", "victory"):
@@ -2462,7 +2477,7 @@ class Game:
         self.high_score = max(self.high_score, self.score)
         self.rank_label = self.run_rank()
         self.finalize_run_record()
-        self.save_high_score()
+        self.save_scores()
 
     def toggle_sound(self):
         if not AUDIO_AVAILABLE:
@@ -3760,7 +3775,7 @@ class Game:
             self.run_end_reason = "abandoned"
             self.rank_label = self.run_rank()
             self.finalize_run_record()
-        self.save_high_score()
+        self.save_scores()
 
     def run(self):
         asyncio.run(self.run_async())
