@@ -1233,6 +1233,7 @@ class Game:
         self.menu_return_phase = "title"
         self.title_menu_index = 0
         self.mode_select_index = 0
+        self.reset_pending_mode_id = None
         self.records_mode_index = 0
         self.pause_menu_index = 0
         self.options_menu_index = 0
@@ -1633,13 +1634,35 @@ class Game:
     def sync_profile_high_score(self):
         career_high = max(self.high_score, int(self.profile.get("career_high_score", 0)))
         classic_record = self.mode_record("classic")
-        if classic_record["best_score"] == 0 and career_high > 0:
+        # Only an old save with no per-mode records may seed Classic; otherwise the
+        # career high can belong to another mode.
+        no_mode_records = not any(
+            self.mode_record(mode_id)["runs"] or self.mode_record(mode_id)["best_score"]
+            for mode_id in self.mode_ids
+        )
+        if no_mode_records and career_high > 0:
             classic_record["best_score"] = career_high
             classic_record["best_rank"] = better_rank(classic_record["best_rank"], "C")
         for mode_id in self.mode_ids:
             career_high = max(career_high, self.mode_record(mode_id)["best_score"])
         self.profile["career_high_score"] = career_high
         self.high_score = career_high
+
+    def reset_mode_record(self, mode_id):
+        """Clear one mode's local records. Lifetime totals and unlocks stay."""
+        self.profile["mode_records"][mode_id] = self.default_mode_record()
+        self.profile["recent_runs"] = [
+            entry for entry in self.profile["recent_runs"] if entry.get("mode_id") != mode_id
+        ]
+        career_high = max(self.mode_record(other)["best_score"] for other in self.mode_ids)
+        self.profile["career_high_score"] = career_high
+        self.high_score = career_high
+        # The last run's score would otherwise be written straight back as the high score.
+        self.score = 0
+        if mode_id == self.current_mode_id:
+            self.mode_best_score = 0
+        self.save_high_score()
+        self.save_profile()
 
     def current_mode(self):
         return GAME_MODES[self.current_mode_id]
@@ -2630,7 +2653,16 @@ class Game:
             self.running = False
 
     def handle_mode_select_input(self, key):
-        if key in (pygame.K_UP, pygame.K_LEFT):
+        pending_reset, self.reset_pending_mode_id = self.reset_pending_mode_id, None
+        if key in (pygame.K_DELETE, pygame.K_BACKSPACE):
+            mode_id = self.mode_ids[self.mode_select_index]
+            if pending_reset == mode_id:
+                self.reset_mode_record(mode_id)
+                self.play_sound(self.sounds["menu_confirm"])
+            else:
+                self.reset_pending_mode_id = mode_id
+                self.play_sound(self.sounds["warning"])
+        elif key in (pygame.K_UP, pygame.K_LEFT):
             self.mode_select_index = (self.mode_select_index - 1) % len(self.mode_ids)
             self.play_sound(self.sounds["menu"])
         elif key in (pygame.K_DOWN, pygame.K_RIGHT):
@@ -3359,7 +3391,13 @@ class Game:
         if not unlocked:
             self.draw_text(self.screen, self.unlock_requirement_text(mode_id), 14, detail_rect.centerx, detail_rect.bottom - 40, WARNING_COLOR, bold=True)
             self.draw_text(self.screen, self.unlock_progress_text(mode_id), 14, detail_rect.centerx, detail_rect.bottom - 20, (176, 188, 206))
-        self.draw_text(self.screen, "Arrows change mode. Enter/Space deploy. R opens records. H opens help. Esc goes back.", 16, SCREEN_WIDTH / 2, 522, (176, 188, 206))
+        if self.reset_pending_mode_id == mode_id:
+            footer = f"Press Del again to erase {mode['short_label']} records. Any other key cancels."
+            footer_color = WARNING_COLOR
+        else:
+            footer = "Arrows: mode. Enter/Space: deploy. Del: reset records. R: records. H: help. Esc: back."
+            footer_color = (176, 188, 206)
+        self.draw_text(self.screen, footer, 16, SCREEN_WIDTH / 2, 522, footer_color)
 
     def draw_briefing_screen(self):
         mode = self.current_mode()
