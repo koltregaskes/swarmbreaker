@@ -30,10 +30,8 @@ jobs:
         run: python -m pip install pygame-ce==2.5.8
       - name: Byte-compile every module
         run: python -m compileall -q main.py tools
-      - name: Headless smoke test (300 frames, fails on any exception)
-        env:
-          SWARMBREAKER_HEADLESS_SMOKE_TEST: "1"
-        run: python main.py
+      - name: Headless boot (every frame drawn, every sound decodes)
+        run: python tools/ci_smoke.py
       - name: Regression tests
         run: python -m unittest discover -s tools -p "test_*.py"
       - name: Desktop validation (sound bank, late waves, Matriarch Prime, review pack)
