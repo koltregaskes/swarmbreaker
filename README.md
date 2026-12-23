@@ -49,6 +49,7 @@ python main.py
 - `H`: open the help card during a run
 - `M`: mute or restore audio
 - `R`: open records from the mode select screen
+- `Delete` / `Backspace` (twice): reset the highlighted mode's records from the mode select screen
 - `Esc`: back out of menus or end the current run
 
 ## Campaign endings

@@ -488,6 +488,20 @@ def ensure_data_dir():
     return True
 
 
+def write_json_atomic(path, payload, indent=None):
+    """Replace a save file in one step, so a failed write keeps the old one."""
+    temp_path = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(temp_path, "w", encoding="utf-8") as file:
+            json.dump(payload, file, indent=indent)
+        os.replace(temp_path, path)
+    except OSError:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+        return False
+    return True
+
+
 def rank_value(rank_label):
     return RANK_VALUES.get(rank_label, -1)
 
@@ -1224,6 +1238,7 @@ class Game:
         self.current_mode_id = "classic"
         self.mode_best_score = 0
         self.profile = self.load_profile()
+        self.profile_unsaved = False
         self.sync_profile_high_score()
         self.run_unlocks = []
         self.run_record_highlights = []
@@ -1233,6 +1248,8 @@ class Game:
         self.menu_return_phase = "title"
         self.title_menu_index = 0
         self.mode_select_index = 0
+        self.reset_pending_mode_id = None
+        self.reset_failed = False
         self.records_mode_index = 0
         self.pause_menu_index = 0
         self.options_menu_index = 0
@@ -1620,26 +1637,72 @@ class Game:
 
     def save_profile(self):
         if IS_WEB:
-            web_storage_set("profile", json.dumps(self.profile))
+            saved = web_storage_set("profile", json.dumps(self.profile))
+        else:
+            saved = ensure_data_dir() and write_json_atomic(PROFILE_PATH, self.profile, indent=2)
+        if saved:
+            self.profile_unsaved = False
+        return saved
+
+    def save_scores(self):
+        # A high score saved without its run record reads as an old Classic save
+        # on the next launch, so hold it back until the profile is on disk.
+        if self.profile_unsaved and not self.save_profile():
             return
-        if not ensure_data_dir():
-            return
-        try:
-            with open(PROFILE_PATH, "w", encoding="utf-8") as file:
-                json.dump(self.profile, file, indent=2)
-        except OSError:
-            pass
+        self.save_high_score()
 
     def sync_profile_high_score(self):
         career_high = max(self.high_score, int(self.profile.get("career_high_score", 0)))
         classic_record = self.mode_record("classic")
-        if classic_record["best_score"] == 0 and career_high > 0:
+        # Only an old save with no per-mode records may seed Classic; otherwise the
+        # career high can belong to another mode.
+        no_mode_records = not any(
+            self.mode_record(mode_id)["runs"] or self.mode_record(mode_id)["best_score"]
+            for mode_id in self.mode_ids
+        )
+        if no_mode_records and career_high > 0:
             classic_record["best_score"] = career_high
             classic_record["best_rank"] = better_rank(classic_record["best_rank"], "C")
         for mode_id in self.mode_ids:
             career_high = max(career_high, self.mode_record(mode_id)["best_score"])
         self.profile["career_high_score"] = career_high
         self.high_score = career_high
+
+    def reset_mode_record(self, mode_id):
+        """Clear one mode's local records. Lifetime totals and unlocks stay.
+
+        Returns False, with nothing changed, if the reset could not be saved.
+        """
+        records = self.profile["mode_records"]
+        before = (
+            records[mode_id],
+            self.profile["recent_runs"],
+            self.profile["career_high_score"],
+            self.high_score,
+            self.score,
+        )
+        records[mode_id] = self.default_mode_record()
+        self.profile["recent_runs"] = [
+            entry for entry in before[1] if entry.get("mode_id") != mode_id
+        ]
+        career_high = max(record["best_score"] for record in records.values())
+        self.profile["career_high_score"] = career_high
+        self.high_score = career_high
+        # The last run's score would otherwise be written straight back as the high score.
+        self.score = 0
+
+        # High score first: if the profile write then fails, the old profile still wins on reload.
+        high_score_saved = self.save_high_score()
+        if not (high_score_saved and self.save_profile()):
+            records[mode_id], self.profile["recent_runs"] = before[0], before[1]
+            self.profile["career_high_score"], self.high_score, self.score = before[2:]
+            if high_score_saved:
+                self.save_high_score()
+            return False
+
+        if mode_id == self.current_mode_id:
+            self.mode_best_score = 0
+        return True
 
     def current_mode(self):
         return GAME_MODES[self.current_mode_id]
@@ -1727,15 +1790,8 @@ class Game:
     def save_high_score(self):
         payload = {"high_score": int(max(self.high_score, self.score))}
         if IS_WEB:
-            web_storage_set("high_score", json.dumps(payload))
-            return
-        if not ensure_data_dir():
-            return
-        try:
-            with open(HIGH_SCORE_PATH, "w", encoding="utf-8") as file:
-                json.dump(payload, file)
-        except OSError:
-            pass
+            return web_storage_set("high_score", json.dumps(payload))
+        return ensure_data_dir() and write_json_atomic(HIGH_SCORE_PATH, payload)
 
     def load_settings(self):
         data = None
@@ -2398,6 +2454,7 @@ class Game:
         self.profile["recent_runs"] = self.profile["recent_runs"][:RECENT_RUN_LIMIT]
         self.profile["career_high_score"] = max(int(self.profile["career_high_score"]), self.score)
         self.evaluate_unlocks(announce=True)
+        self.profile_unsaved = True
         self.save_profile()
 
     def enter_game_over(self, reason="destroyed"):
@@ -2409,7 +2466,7 @@ class Game:
         self.high_score = max(self.high_score, self.score)
         self.rank_label = self.run_rank()
         self.finalize_run_record()
-        self.save_high_score()
+        self.save_scores()
 
     def enter_victory(self):
         if self.game_phase in ("game_over", "victory"):
@@ -2420,7 +2477,7 @@ class Game:
         self.high_score = max(self.high_score, self.score)
         self.rank_label = self.run_rank()
         self.finalize_run_record()
-        self.save_high_score()
+        self.save_scores()
 
     def toggle_sound(self):
         if not AUDIO_AVAILABLE:
@@ -2556,6 +2613,7 @@ class Game:
 
     def handle_keydown(self, key):
         if key == pygame.K_m:
+            self.reset_pending_mode_id = None
             self.toggle_sound()
             return
 
@@ -2630,7 +2688,17 @@ class Game:
             self.running = False
 
     def handle_mode_select_input(self, key):
-        if key in (pygame.K_UP, pygame.K_LEFT):
+        pending_reset, self.reset_pending_mode_id = self.reset_pending_mode_id, None
+        self.reset_failed = False
+        if key in (pygame.K_DELETE, pygame.K_BACKSPACE):
+            mode_id = self.mode_ids[self.mode_select_index]
+            if pending_reset == mode_id:
+                self.reset_failed = not self.reset_mode_record(mode_id)
+                self.play_sound(self.sounds["warning" if self.reset_failed else "menu_confirm"])
+            else:
+                self.reset_pending_mode_id = mode_id
+                self.play_sound(self.sounds["warning"])
+        elif key in (pygame.K_UP, pygame.K_LEFT):
             self.mode_select_index = (self.mode_select_index - 1) % len(self.mode_ids)
             self.play_sound(self.sounds["menu"])
         elif key in (pygame.K_DOWN, pygame.K_RIGHT):
@@ -3359,7 +3427,16 @@ class Game:
         if not unlocked:
             self.draw_text(self.screen, self.unlock_requirement_text(mode_id), 14, detail_rect.centerx, detail_rect.bottom - 40, WARNING_COLOR, bold=True)
             self.draw_text(self.screen, self.unlock_progress_text(mode_id), 14, detail_rect.centerx, detail_rect.bottom - 20, (176, 188, 206))
-        self.draw_text(self.screen, "Arrows change mode. Enter/Space deploy. R opens records. H opens help. Esc goes back.", 16, SCREEN_WIDTH / 2, 522, (176, 188, 206))
+        if self.reset_pending_mode_id == mode_id:
+            footer = f"Press Del again to erase {mode['short_label']} records. Any other key cancels."
+            footer_color = WARNING_COLOR
+        elif self.reset_failed:
+            footer = "Could not save. Records were not reset."
+            footer_color = WARNING_COLOR
+        else:
+            footer = "Arrows: mode. Enter/Space: deploy. Del: reset records. R: records. H: help. Esc: back."
+            footer_color = (176, 188, 206)
+        self.draw_text(self.screen, footer, 16, SCREEN_WIDTH / 2, 522, footer_color)
 
     def draw_briefing_screen(self):
         mode = self.current_mode()
@@ -3689,7 +3766,16 @@ class Game:
 
             await asyncio.sleep(0)
 
-        self.save_high_score()
+        self.shutdown()
+
+    def shutdown(self):
+        # Closing mid-run must file the score under its mode, or the next launch
+        # sees a high score with no records and takes it for an old Classic save.
+        if not self.run_recorded and self.run_has_started():
+            self.run_end_reason = "abandoned"
+            self.rank_label = self.run_rank()
+            self.finalize_run_record()
+        self.save_scores()
 
     def run(self):
         asyncio.run(self.run_async())
