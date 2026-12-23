@@ -490,7 +490,7 @@ def ensure_data_dir():
 
 def write_json_atomic(path, payload, indent=None):
     """Replace a save file in one step, so a failed write keeps the old one."""
-    temp_path = f"{path}.tmp"
+    temp_path = f"{path}.{os.getpid()}.tmp"
     try:
         with open(temp_path, "w", encoding="utf-8") as file:
             json.dump(payload, file, indent=indent)
@@ -3751,6 +3751,15 @@ class Game:
 
             await asyncio.sleep(0)
 
+        self.shutdown()
+
+    def shutdown(self):
+        # Closing mid-run must file the score under its mode, or the next launch
+        # sees a high score with no records and takes it for an old Classic save.
+        if not self.run_recorded and self.run_has_started():
+            self.run_end_reason = "abandoned"
+            self.rank_label = self.run_rank()
+            self.finalize_run_record()
         self.save_high_score()
 
     def run(self):

@@ -61,6 +61,18 @@ class ModeRecordTests(unittest.TestCase):
         self.assertEqual(reloaded.mode_record("classic")["best_score"], 0)
         self.assertEqual(reloaded.high_score, 6933)
 
+    def test_closing_mid_run_keeps_score_under_its_mode(self):
+        game = main.Game()
+        game.sound_enabled = False
+        game.start_run("time_attack", skip_briefing=True)
+        game.add_points(6933)
+        game.play_frames = 3600
+        game.running = False
+        game.run()
+        reloaded = main.Game()
+        self.assertEqual(reloaded.mode_record("time_attack")["best_score"], 6933)
+        self.assertEqual(reloaded.mode_record("classic")["best_score"], 0)
+
     def test_old_high_score_only_save_still_seeds_classic(self):
         Path(main.HIGH_SCORE_PATH).write_text('{"high_score": 500}', encoding="utf-8")
         self.assertEqual(main.Game().mode_record("classic")["best_score"], 500)
