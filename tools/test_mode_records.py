@@ -92,9 +92,37 @@ class ModeRecordTests(unittest.TestCase):
     def test_any_other_key_cancels_a_pending_reset(self):
         game = self.finished_run("classic", 1200)
         self.select(game, "classic")
-        for key in (main.pygame.K_DELETE, main.pygame.K_DOWN, main.pygame.K_UP, main.pygame.K_DELETE):
-            game.handle_keydown(key)
-        self.assertEqual(game.mode_record("classic")["best_score"], 1200)
+        for cancel in ((main.pygame.K_DOWN, main.pygame.K_UP), (main.pygame.K_m,)):
+            game.handle_keydown(main.pygame.K_DELETE)
+            self.assertEqual(game.reset_pending_mode_id, "classic")
+            for key in (*cancel, main.pygame.K_DELETE):
+                game.handle_keydown(key)
+            self.assertEqual(game.mode_record("classic")["best_score"], 1200)
+            game.handle_keydown(main.pygame.K_UP)
+            game.handle_keydown(main.pygame.K_DOWN)
+
+    def test_reset_that_cannot_save_changes_nothing(self):
+        self.finished_run("classic", 1200)
+        real_replace = os.replace
+        for blocked in (main.HIGH_SCORE_PATH, main.PROFILE_PATH):
+            with self.subTest(blocked=os.path.basename(blocked)):
+                game = self.finished_run("time_attack", 6933)
+
+                def refuse(source, target):
+                    if target == blocked:
+                        raise OSError("disk refused")
+                    real_replace(source, target)
+
+                self.select(game, "time_attack")
+                with mock.patch.object(main.os, "replace", refuse):
+                    game.handle_keydown(main.pygame.K_DELETE)
+                    game.handle_keydown(main.pygame.K_DELETE)
+                game.draw_mode_select_screen()
+                self.assertTrue(game.reset_failed)
+                for current in (game, main.Game()):
+                    self.assertEqual(current.mode_record("time_attack")["best_score"], 6933)
+                    self.assertEqual(current.mode_record("classic")["best_score"], 1200)
+                    self.assertEqual(current.high_score, 6933)
 
 
 if __name__ == "__main__":
