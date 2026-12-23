@@ -52,6 +52,9 @@ python main.py
 - `Delete` / `Backspace` (twice): reset the highlighted mode's records from the mode select screen
 - `Esc`: back out of menus or end the current run
 
+Switching to another window releases movement and fire, and pauses gameplay or a wave introduction.
+Press `P` or choose Resume when you return; introductions continue their saved countdown.
+
 ## Campaign endings
 
 A fresh profile can be played from the title screen through a Classic Defence loss and a Classic Defence win:

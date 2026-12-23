@@ -1475,6 +1475,7 @@ class Game:
 
     def reset_run_values(self):
         mode = self.current_mode()
+        self.pause_return_phase = "playing"
         self.score = 0
         self.lives = mode["start_lives"]
         self.level = 1
@@ -2650,6 +2651,16 @@ class Game:
         elif key == pygame.K_SPACE:
             self.fire_held = False
 
+    def handle_focus_lost(self):
+        self.move_left = self.move_right = False
+        self.move_up = self.move_down = False
+        self.fire_held = False
+        if self.game_phase in ("playing", "wave_intro"):
+            self.pause_return_phase = self.game_phase
+            self.pause_menu_index = 0
+            self.game_phase = "paused"
+            self.set_status_message("Run paused. Press P to resume.", 90)
+
     def handle_title_input(self, key):
         items = self.title_menu_items()
         if key == pygame.K_UP:
@@ -2800,10 +2811,12 @@ class Game:
             self.fire_held = True
             self.player.try_fire()
         elif key == pygame.K_p:
+            self.pause_return_phase = "playing"
             self.pause_menu_index = 0
             self.game_phase = "paused"
             self.set_status_message("Run paused.", 90)
         elif key == pygame.K_h:
+            self.pause_return_phase = "playing"
             self.pause_menu_index = 1
             self.game_phase = "paused"
         elif key == pygame.K_ESCAPE:
@@ -2818,12 +2831,12 @@ class Game:
             self.pause_menu_index = (self.pause_menu_index + 1) % len(items)
             self.play_sound(self.sounds["menu"])
         elif key == pygame.K_p:
-            self.game_phase = "playing"
+            self.game_phase = self.pause_return_phase
             self.set_status_message("Back in the fight.", 90)
         elif key in (pygame.K_RETURN, pygame.K_SPACE):
             choice = items[self.pause_menu_index]
             if choice == "Resume":
-                self.game_phase = "playing"
+                self.game_phase = self.pause_return_phase
                 self.set_status_message("Back in the fight.", 90)
             elif choice == "How To Play":
                 self.menu_return_phase = "paused"
@@ -3740,6 +3753,8 @@ class Game:
                     self.handle_keydown(event.key)
                 elif event.type == pygame.KEYUP:
                     self.handle_keyup(event.key)
+                elif event.type == pygame.WINDOWFOCUSLOST:
+                    self.handle_focus_lost()
 
             self.update()
             self.sync_music()
