@@ -4,7 +4,6 @@ name: CI
 on:
   pull_request:
   push:
-    branches-ignore: [main]
 
 permissions:
   contents: read
@@ -35,5 +34,7 @@ jobs:
         env:
           SWARMBREAKER_HEADLESS_SMOKE_TEST: "1"
         run: python main.py
+      - name: Regression tests
+        run: python -m unittest discover -s tools -p "test_*.py"
       - name: Desktop validation (sound bank, late waves, Matriarch Prime, review pack)
         run: python tools/validate_desktop_demo.py
