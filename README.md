@@ -1,5 +1,7 @@
 # Swarmbreaker
 
+> **Desktop game — nothing to play on a phone or in a browser.** Swarmbreaker is a pygame desktop game. This page is the documentation; the game itself runs on a computer with `python main.py`.
+
 Retro arcade trench defence inspired by the segmented-enemy chaos of `Centipede`.
 
 The whole game is one trench run. Launch it with `python main.py`. Quick Start deploys Classic Defence. Select Mode opens the other rulesets.
